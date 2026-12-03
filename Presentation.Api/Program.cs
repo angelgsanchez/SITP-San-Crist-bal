@@ -1,4 +1,5 @@
 using Presentation.Api.Middlewares;
+using Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -10,6 +11,9 @@ builder.Services.AddOpenApi();
 // 1. Registrar soporte RFC 7807 y el Exception Handler
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
+// Persistencia EF Core 10
+builder.Services.AddPersistence(builder.Configuration);
 
 var app = builder.Build();
 
