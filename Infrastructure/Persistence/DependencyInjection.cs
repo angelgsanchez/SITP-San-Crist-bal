@@ -16,7 +16,7 @@ namespace Infrastructure.Persistence
             var connectionString = configuration.GetConnectionString("DefaultConnection")
                 ?? throw new InvalidOperationException("Falta la cadena de conexión 'DefaultConnection'.");
 
-            services.AddDbContext<AppDbContext>(options =>
+            services.AddDbContext<ApplicationDbContext>(options =>
             {
                 options.UseNpgsql(connectionString);
             });
