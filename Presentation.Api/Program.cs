@@ -7,6 +7,38 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Presentation.Api.Middlewares;
 
+// ── Variables de entorno (.env) ──────────────────────────────────────────────
+// Se carga ANTES de WebApplication.CreateBuilder para que las claves del .env
+// (ConnectionStrings__DefaultConnection, etc.) se registren como variables de
+// entorno del proceso y sobrescriban appsettings.json en el IConfiguration.
+// Se busca el .env subiendo desde el directorio de trabajo y desde el del
+// ensamblado, de modo que funcione igual con `dotnet run`, con `dotnet ef`
+// (que ejecuta este Main en tiempo de diseño) y desde Visual Studio.
+string? envFile = null;
+
+foreach (var root in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+{
+    for (var dir = new DirectoryInfo(root); dir is not null; dir = dir.Parent)
+    {
+        var candidate = Path.Combine(dir.FullName, ".env");
+        if (File.Exists(candidate))
+        {
+            envFile = candidate;
+            break;
+        }
+    }
+
+    if (envFile is not null)
+    {
+        break;
+    }
+}
+
+if (envFile is not null)
+{
+    DotNetEnv.Env.Load(envFile);
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // ── Capa de presentación ─────────────────────────────────────────────────────
