@@ -18,8 +18,8 @@
 
 **Facilitador:** M.Sc. Ing. Gabriel Alexis Ramírez Sánchez  
 **Email:** [gramirezs@unet.edu.ve](mailto:gramirezs@unet.edu.ve)  
-**Período Académico:** 2026-3 (Septiembre – Diciembre, 2026)
-**Integrantes:** Angel Sanchez CI 28.131.712; Kelwuin Carrillo CI: 31.019.515
+**Período Académico:** 2026-3 (Septiembre – Diciembre, 2026)  
+**Integrantes:** Angel Sanchez CI 28.131.712; Kelwuin Carrillo CI: 31.019.515  
 **San Cristóbal, Estado Táchira, Venezuela**
 
 ## 📌 Descripción General
