@@ -1,7 +1,6 @@
 using Core.Application.Dtos;
 using Core.Application.Persistence;
 using Core.Domain.Entities;
-using Microsoft.EntityFrameworkCore;
 
 namespace Core.Application.Services;
 
@@ -13,31 +12,26 @@ public interface ICatalogoService
 }
 
 /// <summary>
-/// Catálogos de solo lectura. Es el consumidor del repositorio genérico
-/// (IRepository&lt;T&gt; / EfRepository&lt;T&gt;), cuyas consultas se sirven con .AsNoTracking().
+/// Catálogos de solo lectura. Consume los repositorios específicos
+/// (<see cref="ICatalogoRepository"/> / <see cref="IUsuarioRepository"/>),
+/// cuyas implementaciones en Infrastructure sirven las consultas con .AsNoTracking().
 /// </summary>
 public sealed class CatalogoService : ICatalogoService
 {
-    private readonly IRepository<PuntoRed> _puntosRepository;
-    private readonly IRepository<FranjaHoraria> _franjasRepository;
-    private readonly IApplicationDbContext _context;
+    private readonly ICatalogoRepository _catalogo;
+    private readonly IUsuarioRepository _usuarios;
 
     public CatalogoService(
-        IRepository<PuntoRed> puntosRepository,
-        IRepository<FranjaHoraria> franjasRepository,
-        IApplicationDbContext context)
+        ICatalogoRepository catalogo,
+        IUsuarioRepository usuarios)
     {
-        _puntosRepository = puntosRepository;
-        _franjasRepository = franjasRepository;
-        _context = context;
+        _catalogo = catalogo;
+        _usuarios = usuarios;
     }
 
     public async Task<IReadOnlyList<PuntoRedDto>> GetPuntosAsync(CancellationToken cancellationToken = default)
     {
-        var puntos = await _puntosRepository
-            .QueryNoTracking()
-            .OrderBy(p => p.CodigoPunto)
-            .ToListAsync(cancellationToken);
+        var puntos = await _catalogo.ListPuntosOrderedByCodigoAsync(cancellationToken);
 
         return puntos.Select(p => new PuntoRedDto(
             p.Id,
@@ -54,10 +48,7 @@ public sealed class CatalogoService : ICatalogoService
 
     public async Task<IReadOnlyList<FranjaHorariaDto>> GetFranjasAsync(CancellationToken cancellationToken = default)
     {
-        var franjas = await _franjasRepository
-            .QueryNoTracking()
-            .OrderBy(f => f.HoraInicio)
-            .ToListAsync(cancellationToken);
+        var franjas = await _catalogo.ListFranjasOrderedByHoraAsync(cancellationToken);
 
         return franjas.Select(f => new FranjaHorariaDto(
             f.Id,
@@ -70,10 +61,7 @@ public sealed class CatalogoService : ICatalogoService
     public async Task<IReadOnlyList<UsuarioDto>> GetUsuariosAsync(CancellationToken cancellationToken = default)
     {
         // Nunca se seleccionan PasswordHash / PasswordSalt.
-        var usuarios = await _context.Usuarios
-            .AsNoTracking()
-            .OrderBy(u => u.CodigoUsuario)
-            .ToListAsync(cancellationToken);
+        var usuarios = await _usuarios.ListOrderedByCodigoAsync(cancellationToken);
 
         return usuarios.Select(u => new UsuarioDto(
             u.Id,

@@ -2,28 +2,29 @@ using Core.Application.Dtos;
 using Core.Application.Persistence;
 using Core.Application.Security;
 using FluentValidation;
-using Microsoft.EntityFrameworkCore;
 
 namespace Core.Application.Services;
 
 /// <summary>
 /// Autenticación stateless: no guarda sesiones en memoria; solo verifica el hash
 /// y firma el token (Fase 3, pipeline paso 1 y 2).
+/// La lectura de credenciales queda encapsulada en <see cref="IUsuarioRepository"/>,
+/// de modo que esta capa no conoce EF Core (Arquitectura Onion / DIP).
 /// </summary>
 public sealed class AuthService : IAuthService
 {
-    private readonly IApplicationDbContext _context;
+    private readonly IUsuarioRepository _usuarios;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IJwtTokenGenerator _tokenGenerator;
     private readonly IValidator<LoginRequest> _validator;
 
     public AuthService(
-        IApplicationDbContext context,
+        IUsuarioRepository usuarios,
         IPasswordHasher passwordHasher,
         IJwtTokenGenerator tokenGenerator,
         IValidator<LoginRequest> validator)
     {
-        _context = context;
+        _usuarios = usuarios;
         _passwordHasher = passwordHasher;
         _tokenGenerator = tokenGenerator;
         _validator = validator;
@@ -35,11 +36,7 @@ public sealed class AuthService : IAuthService
         await _validator.ValidateAndThrowAsync(request, cancellationToken);
 
         // Lectura sin seguimiento: no se va a modificar el usuario.
-        var usuario = await _context.Usuarios
-            .AsNoTracking()
-            .FirstOrDefaultAsync(
-                u => u.CodigoUsuario == request.CodigoUsuario,
-                cancellationToken);
+        var usuario = await _usuarios.FindByCodigoAsync(request.CodigoUsuario, cancellationToken);
 
         // Mismo mensaje para "no existe" y "contraseña incorrecta": no se filtra la existencia.
         if (usuario is null || !usuario.Activo)

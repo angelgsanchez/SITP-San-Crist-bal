@@ -1,28 +1,24 @@
 using Core.Application.Dtos;
 using Core.Application.Persistence;
-using Microsoft.EntityFrameworkCore;
 
 namespace Core.Application.Services;
 
 /// <summary>
 /// Lectura de la bitácora transaccional (AuditLog). De solo lectura y sin seguimiento.
+/// El acceso a la tabla queda en <see cref="IAuditoriaRepository"/> (Infrastructure).
 /// </summary>
 public sealed class AuditoriaService : IAuditoriaService
 {
-    private readonly IApplicationDbContext _context;
+    private readonly IAuditoriaRepository _auditoria;
 
-    public AuditoriaService(IApplicationDbContext context)
+    public AuditoriaService(IAuditoriaRepository auditoria)
     {
-        _context = context;
+        _auditoria = auditoria;
     }
 
     public async Task<IReadOnlyList<AuditLogDto>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        var registros = await _context.AuditLogs
-            .AsNoTracking()
-            .OrderByDescending(a => a.CreatedAt)
-            .Take(500)
-            .ToListAsync(cancellationToken);
+        var registros = await _auditoria.ListRecentAsync(cancellationToken);
 
         return registros.Select(Map).ToList();
     }
@@ -31,12 +27,7 @@ public sealed class AuditoriaService : IAuditoriaService
         string entityName,
         CancellationToken cancellationToken = default)
     {
-        var registros = await _context.AuditLogs
-            .AsNoTracking()
-            .Where(a => a.EntityName == entityName)
-            .OrderByDescending(a => a.CreatedAt)
-            .Take(500)
-            .ToListAsync(cancellationToken);
+        var registros = await _auditoria.ListRecentByEntityAsync(entityName, cancellationToken);
 
         return registros.Select(Map).ToList();
     }

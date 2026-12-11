@@ -3,7 +3,6 @@ using Core.Application.Persistence;
 using Core.Domain.Entities;
 using Core.Domain.Enums;
 using FluentValidation;
-using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 
 namespace Core.Application.Services;
@@ -12,30 +11,37 @@ namespace Core.Application.Services;
 /// Flujo de desvío por atasco (Fase 3 / Propuesta Sección 4):
 /// Reportada → Verificada → Resuelta, reflejado además en el estado operativo
 /// denormalizado de la ruta afectada.
+/// Toda la persistencia pasa por <see cref="IIncidenciaRepository"/>,
+/// <see cref="IRutaRepository"/>, <see cref="IUsuarioRepository"/> e
+/// <see cref="IUnitOfWork"/>: esta capa no referencia EF Core (DIP).
 /// </summary>
 public sealed class IncidenciaService : IIncidenciaService
 {
-    private readonly IApplicationDbContext _context;
+    private readonly IIncidenciaRepository _incidencias;
+    private readonly IRutaRepository _rutas;
+    private readonly IUsuarioRepository _usuarios;
+    private readonly IUnitOfWork _unitOfWork;
     private readonly IValidator<CrearIncidenciaRequest> _validator;
 
     public IncidenciaService(
-        IApplicationDbContext context,
+        IIncidenciaRepository incidencias,
+        IRutaRepository rutas,
+        IUsuarioRepository usuarios,
+        IUnitOfWork unitOfWork,
         IValidator<CrearIncidenciaRequest> validator)
     {
-        _context = context;
+        _incidencias = incidencias;
+        _rutas = rutas;
+        _usuarios = usuarios;
+        _unitOfWork = unitOfWork;
         _validator = validator;
     }
 
     public async Task<IReadOnlyList<IncidenciaDto>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        var incidencias = await _context.IncidenciasViales
-            .AsNoTracking()
-            .OrderByDescending(i => i.CreatedAtUtc)
-            .ToListAsync(cancellationToken);
+        var incidencias = await _incidencias.ListRecentAsync(cancellationToken);
 
-        var reportantes = await _context.Usuarios
-            .AsNoTracking()
-            .ToDictionaryAsync(u => u.Id, u => u.CodigoUsuario, cancellationToken);
+        var reportantes = await _usuarios.GetCodigoByIdAsync(cancellationToken);
 
         return incidencias
             .Select(i => Map(i, reportantes.GetValueOrDefault(i.ReportedByUserId, "desconocido")))
@@ -44,16 +50,11 @@ public sealed class IncidenciaService : IIncidenciaService
 
     public async Task<IncidenciaDto> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var incidencia = await _context.IncidenciasViales
-            .AsNoTracking()
-            .FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
+        var incidencia = await _incidencias.FindAsync(id, cancellationToken)
             ?? throw new KeyNotFoundException($"No existe la incidencia {id}.");
 
-        var reportante = await _context.Usuarios
-            .AsNoTracking()
-            .Where(u => u.Id == incidencia.ReportedByUserId)
-            .Select(u => u.CodigoUsuario)
-            .FirstOrDefaultAsync(cancellationToken) ?? "desconocido";
+        var reportante = await _usuarios.GetCodigoAsync(incidencia.ReportedByUserId, cancellationToken)
+            ?? "desconocido";
 
         return Map(incidencia, reportante);
     }
@@ -75,18 +76,13 @@ public sealed class IncidenciaService : IIncidenciaService
                 $"El rol {rol} no puede reportar incidencias viales.");
         }
 
-        var ruta = await _context.RutasTransporte
-            .FirstOrDefaultAsync(r => r.Id == request.RutaAfectadaId, cancellationToken)
+        var ruta = await _rutas.FindForUpdateAsync(request.RutaAfectadaId, cancellationToken)
             ?? throw new KeyNotFoundException($"No existe la ruta afectada {request.RutaAfectadaId}.");
 
         // Regla de la Propuesta: el Driver reporta sobre la línea que tiene asignada.
         if (rol == RolUsuario.Driver)
         {
-            var asignada = await _context.Usuarios
-                .AsNoTracking()
-                .Where(u => u.Id == usuarioId)
-                .Select(u => u.RutaAsignadaId)
-                .FirstOrDefaultAsync(cancellationToken);
+            var asignada = await _usuarios.GetRutaAsignadaAsync(usuarioId, cancellationToken);
 
             if (asignada is null || asignada != ruta.Id)
             {
@@ -95,12 +91,18 @@ public sealed class IncidenciaService : IIncidenciaService
             }
         }
 
-        if (await _context.IncidenciasViales
-                .AsNoTracking()
-                .AnyAsync(i => i.CodigoIncidencia == request.CodigoIncidencia, cancellationToken))
+        if (await _incidencias.ExistsCodigoAsync(request.CodigoIncidencia, cancellationToken))
         {
             throw new InvalidOperationException(
                 $"Ya existe una incidencia con el código {request.CodigoIncidencia}.");
+        }
+
+        // Control anti-spam: un solo reporte abierto (estado Reportada) por línea.
+        if (await _incidencias.HasOpenReportOnRouteAsync(ruta.Id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                "Ya existe una incidencia en estado Reportada sobre esta ruta. " +
+                "Verifique o resuelva la reportada antes de abrir otra.");
         }
 
         var incidencia = new IncidenciaVial
@@ -115,7 +117,7 @@ public sealed class IncidenciaService : IIncidenciaService
             Estado = EstadoIncidencia.Reportada
         };
 
-        await _context.IncidenciasViales.AddAsync(incidencia, cancellationToken);
+        await _incidencias.AddAsync(incidencia, cancellationToken);
 
         // Se refleja el estado operativo en la ruta: desvío activo y retraso estimado.
         ruta.TieneIncidente = true;
@@ -123,7 +125,7 @@ public sealed class IncidenciaService : IIncidenciaService
         ruta.MinutosRetraso = request.MinutosRetrasoAdicional;
         ruta.UpdatedAtUtc = DateTime.UtcNow;
 
-        _context.AuditLogs.Add(AuditLogger.Create(
+        _unitOfWork.AddAuditLog(AuditLogger.Create(
             nameof(IncidenciaVial),
             incidencia.Id.ToString(),
             "CREATE",
@@ -136,7 +138,7 @@ public sealed class IncidenciaService : IIncidenciaService
             },
             ipAddress));
 
-        await _context.SaveChangesAsync(cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return Map(incidencia, "self");
     }
@@ -147,8 +149,7 @@ public sealed class IncidenciaService : IIncidenciaService
         string? ipAddress,
         CancellationToken cancellationToken = default)
     {
-        var incidencia = await _context.IncidenciasViales
-            .FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
+        var incidencia = await _incidencias.FindForUpdateAsync(id, cancellationToken)
             ?? throw new KeyNotFoundException($"No existe la incidencia {id}.");
 
         if (incidencia.Estado != EstadoIncidencia.Reportada)
@@ -162,14 +163,14 @@ public sealed class IncidenciaService : IIncidenciaService
         incidencia.VerifiedAtUtc = DateTime.UtcNow;
         incidencia.UpdatedAtUtc = DateTime.UtcNow;
 
-        _context.AuditLogs.Add(AuditLogger.Create(
+        _unitOfWork.AddAuditLog(AuditLogger.Create(
             nameof(IncidenciaVial),
             incidencia.Id.ToString(),
             "UPDATE",
             new { incidencia.Estado, VerificadoPor = verificadorId },
             ipAddress));
 
-        await _context.SaveChangesAsync(cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return await GetByIdAsync(id, cancellationToken);
     }
@@ -180,8 +181,7 @@ public sealed class IncidenciaService : IIncidenciaService
         string? ipAddress,
         CancellationToken cancellationToken = default)
     {
-        var incidencia = await _context.IncidenciasViales
-            .FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
+        var incidencia = await _incidencias.FindForUpdateAsync(id, cancellationToken)
             ?? throw new KeyNotFoundException($"No existe la incidencia {id}.");
 
         if (incidencia.Estado == EstadoIncidencia.Resuelta)
@@ -194,8 +194,7 @@ public sealed class IncidenciaService : IIncidenciaService
         incidencia.UpdatedAtUtc = DateTime.UtcNow;
 
         // Se restablece el paso normal en la ruta afectada.
-        var ruta = await _context.RutasTransporte
-            .FirstOrDefaultAsync(r => r.Id == incidencia.RutaAfectadaId, cancellationToken);
+        var ruta = await _rutas.FindForUpdateAsync(incidencia.RutaAfectadaId, cancellationToken);
 
         if (ruta is not null)
         {
@@ -205,14 +204,14 @@ public sealed class IncidenciaService : IIncidenciaService
             ruta.UpdatedAtUtc = DateTime.UtcNow;
         }
 
-        _context.AuditLogs.Add(AuditLogger.Create(
+        _unitOfWork.AddAuditLog(AuditLogger.Create(
             nameof(IncidenciaVial),
             incidencia.Id.ToString(),
             "UPDATE",
             new { incidencia.Estado, ResueltoPor = resolutorId, Ruta = ruta?.CodigoRuta },
             ipAddress));
 
-        await _context.SaveChangesAsync(cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return await GetByIdAsync(id, cancellationToken);
     }

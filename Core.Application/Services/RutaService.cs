@@ -2,7 +2,6 @@ using Core.Application.Dtos;
 using Core.Application.Persistence;
 using Core.Domain.Entities;
 using FluentValidation;
-using Microsoft.EntityFrameworkCore;
 
 namespace Core.Application.Services;
 
@@ -10,38 +9,38 @@ namespace Core.Application.Services;
 /// Catálogo de líneas. Combina la doble validación de Fase 3:
 /// FluentValidation para la forma del DTO y este servicio para el estado en BD
 /// (códigos duplicados, existencia de la entidad).
+/// La persistencia queda encapsulada en <see cref="IRutaRepository"/> y
+/// <see cref="IUnitOfWork"/>, sin referencia a EF Core en esta capa.
 /// </summary>
 public sealed class RutaService : IRutaService
 {
-    private readonly IApplicationDbContext _context;
+    private readonly IRutaRepository _rutas;
+    private readonly IUnitOfWork _unitOfWork;
     private readonly IValidator<CrearRutaRequest> _crearValidator;
     private readonly IValidator<ActualizarRutaRequest> _actualizarValidator;
 
     public RutaService(
-        IApplicationDbContext context,
+        IRutaRepository rutas,
+        IUnitOfWork unitOfWork,
         IValidator<CrearRutaRequest> crearValidator,
         IValidator<ActualizarRutaRequest> actualizarValidator)
     {
-        _context = context;
+        _rutas = rutas;
+        _unitOfWork = unitOfWork;
         _crearValidator = crearValidator;
         _actualizarValidator = actualizarValidator;
     }
 
     public async Task<IReadOnlyList<RutaDto>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        var rutas = await _context.RutasTransporte
-            .AsNoTracking()
-            .OrderBy(r => r.CodigoRuta)
-            .ToListAsync(cancellationToken);
+        var rutas = await _rutas.ListOrderedByCodigoAsync(cancellationToken);
 
         return rutas.Select(Map).ToList();
     }
 
     public async Task<RutaDto> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var ruta = await _context.RutasTransporte
-            .AsNoTracking()
-            .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+        var ruta = await _rutas.FindAsync(id, cancellationToken);
 
         return ruta is null
             ? throw new KeyNotFoundException($"No existe una ruta con identificador {id}.")
@@ -56,11 +55,7 @@ public sealed class RutaService : IRutaService
         await _crearValidator.ValidateAndThrowAsync(request, cancellationToken);
 
         // Estado en BD: el código debe ser único.
-        var duplicada = await _context.RutasTransporte
-            .AsNoTracking()
-            .AnyAsync(r => r.CodigoRuta == request.CodigoRuta, cancellationToken);
-
-        if (duplicada)
+        if (await _rutas.ExistsCodigoAsync(request.CodigoRuta, cancellationToken))
         {
             throw new InvalidOperationException($"Ya existe una ruta con el código {request.CodigoRuta}.");
         }
@@ -75,15 +70,15 @@ public sealed class RutaService : IRutaService
             Activa = true
         };
 
-        await _context.RutasTransporte.AddAsync(ruta, cancellationToken);
-        _context.AuditLogs.Add(AuditLogger.Create(
+        await _rutas.AddAsync(ruta, cancellationToken);
+        _unitOfWork.AddAuditLog(AuditLogger.Create(
             nameof(RutaTransporte),
             ruta.Id.ToString(),
             "CREATE",
             new { ruta.CodigoRuta, ruta.NombreComercial, ruta.TipoServicio, ruta.TarifaBase, ruta.FrecuenciaMinutos },
             ipAddress));
 
-        await _context.SaveChangesAsync(cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return Map(ruta);
     }
@@ -96,8 +91,7 @@ public sealed class RutaService : IRutaService
     {
         await _actualizarValidator.ValidateAndThrowAsync(request, cancellationToken);
 
-        var ruta = await _context.RutasTransporte
-            .FirstOrDefaultAsync(r => r.Id == id, cancellationToken)
+        var ruta = await _rutas.FindForUpdateAsync(id, cancellationToken)
             ?? throw new KeyNotFoundException($"No existe una ruta con identificador {id}.");
 
         ruta.NombreComercial = request.NombreComercial;
@@ -106,31 +100,24 @@ public sealed class RutaService : IRutaService
         ruta.Activa = request.Activa;
         ruta.UpdatedAtUtc = DateTime.UtcNow;
 
-        _context.AuditLogs.Add(AuditLogger.Create(
+        _unitOfWork.AddAuditLog(AuditLogger.Create(
             nameof(RutaTransporte),
             ruta.Id.ToString(),
             "UPDATE",
             new { ruta.NombreComercial, ruta.TarifaBase, ruta.FrecuenciaMinutos, ruta.Activa },
             ipAddress));
 
-        await _context.SaveChangesAsync(cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return Map(ruta);
     }
 
     public async Task DeleteAsync(Guid id, string? ipAddress, CancellationToken cancellationToken = default)
     {
-        var ruta = await _context.RutasTransporte
-            .FirstOrDefaultAsync(r => r.Id == id, cancellationToken)
+        var ruta = await _rutas.FindForUpdateAsync(id, cancellationToken)
             ?? throw new KeyNotFoundException($"No existe una ruta con identificador {id}.");
 
-        var activa = await _context.IncidenciasViales
-            .AsNoTracking()
-            .AnyAsync(
-                i => i.RutaAfectadaId == id && i.Estado != Core.Domain.Enums.EstadoIncidencia.Resuelta,
-                cancellationToken);
-
-        if (activa)
+        if (await _rutas.HasOpenIncidentsAsync(id, cancellationToken))
         {
             throw new InvalidOperationException(
                 "No se puede eliminar una ruta con incidencias sin resolver. Resuélvalas primero.");
@@ -140,14 +127,14 @@ public sealed class RutaService : IRutaService
         ruta.IsDeleted = true;
         ruta.UpdatedAtUtc = DateTime.UtcNow;
 
-        _context.AuditLogs.Add(AuditLogger.Create(
+        _unitOfWork.AddAuditLog(AuditLogger.Create(
             nameof(RutaTransporte),
             ruta.Id.ToString(),
             "DELETE",
             new { ruta.CodigoRuta, Motivo = "Borrado lógico" },
             ipAddress));
 
-        await _context.SaveChangesAsync(cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
     private static RutaDto Map(RutaTransporte ruta) => new(

@@ -15,6 +15,12 @@ public abstract class BaseEntity
     /// <summary>Marca temporal de última modificación en UTC; null si nunca se modificó.</summary>
     public DateTime? UpdatedAtUtc { get; set; }
 
-    /// <summary>Borrado lógico. Nunca se elimina la fila físicamente.</summary>
+    /// <summary>
+    /// Borrado lógico. Nunca se elimina la fila físicamente. Lo marca el DELETE y lo
+    /// excluye de todas las consultas el filtro global
+    /// <c>HasQueryFilter(x =&gt; !x.IsDeleted)</c>: es la forma <b>definitiva</b> de
+    /// retirar un registro. No confundir con la suspensión operativa temporal
+    /// (<c>RutaTransporte.Activa = false</c>), que es reversible y sí sigue visible.
+    /// </summary>
     public bool IsDeleted { get; set; }
 }

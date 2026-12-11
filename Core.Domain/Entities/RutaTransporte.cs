@@ -15,6 +15,17 @@ public sealed class RutaTransporte : BaseEntity
 
     public decimal TarifaBase { get; set; }
     public int FrecuenciaMinutos { get; set; }
+
+    /// <summary>
+    /// Estado operativo de la línea. <c>false</c> = <b>suspensión operativa temporal</b>
+    /// (obras, huelga, paro de servicio): la línea permanece en el catálogo, no se
+    /// elimina ninguna fila y puede reactivarse con <c>PUT /api/v1/rutas/{id}</c>.
+    /// <para>
+    /// No confundir con <see cref="BaseEntity.IsDeleted"/>, que es el
+    /// <b>borrado lógico definitivo</b>: lo marca el DELETE y lo excluye de todas las
+    /// consultas el filtro global <c>HasQueryFilter(x =&gt; !x.IsDeleted)</c>.
+    /// </para>
+    /// </summary>
     public bool Activa { get; set; } = true;
 
     // Estado operativo denormalizado: se refleja al crear/resolver una IncidenciaVial.
