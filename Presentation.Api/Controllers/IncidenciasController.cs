@@ -25,11 +25,16 @@ public sealed class IncidenciasController : ApiControllerBase
         _incidenciaService = incidenciaService;
     }
 
+    /// <summary>Listado de todas las incidencias vial reportadas.</summary>
+    /// <remarks>Cualquier rol autenticado puede consultar (no solo Admin).</remarks>
     [HttpGet]
     [ProducesResponseType(typeof(IReadOnlyList<IncidenciaDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<IncidenciaDto>>> GetAll(CancellationToken cancellationToken)
         => Ok(await _incidenciaService.GetAllAsync(cancellationToken));
 
+    /// <summary>Detalle de una incidencia por su identificador.</summary>
+    /// <param name="id">Identificador GUID de la incidencia.</param>
+    /// <response code="404">No existe una incidencia con ese id.</response>
     [HttpGet("{id:guid}")]
     [ProducesResponseType(typeof(IncidenciaDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
@@ -59,7 +64,9 @@ public sealed class IncidenciasController : ApiControllerBase
         return CreatedAtAction(nameof(GetById), new { id = creada.Id }, creada);
     }
 
-    /// <summary>Verificación del reporte; recalcula los tiempos de la ruta.</summary>
+    /// <summary>Verifica formalmente el reporte y recalcula los tiempos de la ruta.</summary>
+    /// <param name="id">Identificador GUID de la incidencia.</param>
+    /// <remarks>Solo <c>Admin</c> o <c>Dispatcher</c>; un <c>Driver</c> o <c>Passenger</c> recibe HTTP 403.</remarks>
     [HttpPut("{id:guid}/verificar")]
     [Authorize(Roles = "Admin,Dispatcher")]
     [ProducesResponseType(typeof(IncidenciaDto), StatusCodes.Status200OK)]
@@ -68,7 +75,9 @@ public sealed class IncidenciasController : ApiControllerBase
     public async Task<ActionResult<IncidenciaDto>> Verificar(Guid id, CancellationToken cancellationToken)
         => Ok(await _incidenciaService.VerificarAsync(id, CurrentUserId, ClientIp, cancellationToken));
 
-    /// <summary>Cierre de la incidencia; restablece el paso normal de la ruta.</summary>
+    /// <summary>Cierra la incidencia y restablece el paso normal de la ruta.</summary>
+    /// <param name="id">Identificador GUID de la incidencia.</param>
+    /// <remarks>Solo <c>Admin</c> o <c>Dispatcher</c>.</remarks>
     [HttpPut("{id:guid}/resolver")]
     [Authorize(Roles = "Admin,Dispatcher")]
     [ProducesResponseType(typeof(IncidenciaDto), StatusCodes.Status200OK)]

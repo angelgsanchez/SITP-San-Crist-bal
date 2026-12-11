@@ -4,6 +4,7 @@ using Core.Application;
 using Core.Application.Configuration;
 using Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.OpenApi;
 using Microsoft.IdentityModel.Tokens;
 using Presentation.Api.Middlewares;
 
@@ -43,7 +44,55 @@ var builder = WebApplication.CreateBuilder(args);
 
 // ── Capa de presentación ─────────────────────────────────────────────────────
 builder.Services.AddControllers();
-builder.Services.AddOpenApi();
+
+// Documentación OpenAPI (Swagger) + UI navegable con "Try it out".
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new()
+    {
+        Title = "SITP San Cristóbal API",
+        Version = "v1",
+        Description = """
+            API del Sistema Integrado de Transporte Público (SITP) de San Cristóbal.
+
+            **Autenticación:** envía `Authorization: Bearer <token>` obtenido en
+            `POST /api/v1/auth/login`. Pulsa el botón **Authorize** para pegarlo.
+
+            **Roles (RBAC):** `Admin`, `Dispatcher`, `Driver`, `Passenger`.
+            """
+    });
+
+    // Inyecta los <summary> de los controladores como descripción de cada
+    // endpoint y de sus tipos (DTO).
+    var xmlPath = Path.Combine(AppContext.BaseDirectory, "Presentation.Api.xml");
+    if (File.Exists(xmlPath))
+    {
+        options.IncludeXmlComments(xmlPath, includeControllerXmlComments: true);
+    }
+
+    var dtoXmlPath = Path.Combine(AppContext.BaseDirectory, "Core.Application.xml");
+    if (File.Exists(dtoXmlPath))
+    {
+        options.IncludeXmlComments(dtoXmlPath);
+    }
+
+    // Botón "Authorize" de Swagger UI para pegar el JWT.
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Name = "Authorization",
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        In = ParameterLocation.Header,
+        Description = "Pega el token que devuelve POST /api/v1/auth/login (sin la palabra 'Bearer')."
+    });
+
+    // Aplica la seguridad a todos los endpoints marcados con [Authorize].
+    options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
+    {
+        [new OpenApiSecuritySchemeReference("Bearer", document)] = new List<string>()
+    });
+});
 
 // Soporte RFC 7807 para los errores de validación que emiten los controladores.
 builder.Services.AddProblemDetails();
@@ -140,7 +189,18 @@ app.UseStatusCodePages(async context =>
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    // Swagger: el JSON queda en /swagger/v1/swagger.json y la UI en la raíz.
+    app.UseSwagger();
+    app.UseSwaggerUI(options =>
+    {
+        // La UI queda en http://localhost:5009/swagger (prefijo por defecto).
+        // Para servirla en la raíz (http://localhost:5009/) descomenta:
+        // options.RoutePrefix = string.Empty;
+        options.SwaggerEndpoint("/swagger/v1/swagger.json", "SITP San Cristóbal API v1");
+        options.DocumentTitle = "SITP San Cristóbal - Documentación API";
+        // Desactiva la validación externa contra swagger.io (funciona sin internet).
+        options.ConfigObject.ValidatorUrl = null;
+    });
 }
 
 app.UseHttpsRedirection();
