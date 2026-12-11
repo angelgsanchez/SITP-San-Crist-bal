@@ -11,7 +11,8 @@ namespace Infrastructure.Persistence
     public static class DependencyInjection
     {
         /// <summary>
-        /// Registra EF Core 10 sobre PostgreSQL 15 y el repositorio genérico.
+        /// Registra EF Core 10 sobre PostgreSQL 15 y los repositorios específicos
+        /// que implementan las fronteras de Core.Application (DIP).
         /// El DbContext se registra como Scoped, el ciclo de vida correcto por petición HTTP.
         /// </summary>
         public static IServiceCollection AddPersistence(
@@ -26,13 +27,14 @@ namespace Infrastructure.Persistence
                 options.UseNpgsql(connectionString);
             });
 
-            // La frontera de la capa de aplicación se resuelve sobre el mismo
-            // DbContext Scoped: una sola unidad de trabajo por petición HTTP.
-            services.AddScoped<IApplicationDbContext>(
-                provider => provider.GetRequiredService<ApplicationDbContext>());
-
-            // Repositorios genéricos (una implementación por entidad del dominio).
-            services.AddScoped(typeof(IRepository<>), typeof(EfRepository<>));
+            // Fronteras de Core.Application resueltas sobre el mismo DbContext
+            // Scoped: una sola unidad de trabajo por petición HTTP.
+            services.AddScoped<IRutaRepository, RutaRepository>();
+            services.AddScoped<IIncidenciaRepository, IncidenciaRepository>();
+            services.AddScoped<IUsuarioRepository, UsuarioRepository>();
+            services.AddScoped<ICatalogoRepository, CatalogoRepository>();
+            services.AddScoped<IAuditoriaRepository, AuditoriaRepository>();
+            services.AddScoped<IUnitOfWork, UnitOfWork>();
 
             return services;
         }

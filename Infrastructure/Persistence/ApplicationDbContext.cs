@@ -1,5 +1,4 @@
-﻿using Core.Application.Persistence;
-using Core.Application.Security;
+﻿using Core.Application.Security;
 using Core.Domain.Entities;
 using Core.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -7,10 +6,11 @@ using Microsoft.EntityFrameworkCore;
 namespace Infrastructure.Persistence;
 
 /// <summary>
-/// Contexto EF Core 10 sobre PostgreSQL 15. Implementa la frontera de Core.Application
-/// para que los servicios no dependan del proveedor (DIP).
+/// Contexto EF Core 10 sobre PostgreSQL 15. Es exclusivo de Infrastructure:
+/// los servicios de Core.Application nunca lo ven, solo sus interfaces de
+/// repositorio (Arquitectura Onion / DIP).
 /// </summary>
-public sealed class ApplicationDbContext : DbContext, IApplicationDbContext
+public sealed class ApplicationDbContext : DbContext
 {
     private readonly IPasswordHasher _passwordHasher = new PasswordHasher();
 

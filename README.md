@@ -42,8 +42,8 @@ El ecosistema se distribuye en una arquitectura por capas (Clean Architecture) d
 ├──────────────────────────────────────────────────────────────────────┤
 │                          Core.Application                            │
 │  Servicios de negocio · DTOs (record) · FluentValidation ·           │
-│  IPasswordHasher (PBKDF2-SHA256) · IApplicationDbContext ·           │
-│  IRepository<T> · IJwtTokenGenerator                                 │
+│  IPasswordHasher (PBKDF2-SHA256) · IJwtTokenGenerator ·              │
+│  Interfaces de repositorio (IRutaRepository, IUnitOfWork, ...)       │
 ├──────────────────────────────────────────────────────────────────────┤
 │                             Core.Domain                              │
 │  Entidades puras + Enums (sin NINGUNA dependencia externa):          │
@@ -52,17 +52,18 @@ El ecosistema se distribuye en una arquitectura por capas (Clean Architecture) d
 ├──────────────────────────────────────────────────────────────────────┤
 │                            Infrastructure                            │
 │  ApplicationDbContext · 8 configuraciones Fluent API ·               │
-│  EfRepository<T> · JwtTokenGenerator (HS256) · Npgsql · Data Seeding │
+│  RutaRepository · IncidenciaRepository · UnitOfWork · Npgsql ·       │
+│  JwtTokenGenerator (HS256) · Data Seeding                            │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-**Referencias entre proyectos:** `Presentation.Api → Core.Application → Core.Domain` y `Presentation.Api → Infrastructure → { Core.Application, Core.Domain }`. `Core.Domain` no referencia ningún paquete NuGet (pureza de dominio / DIP).
+**Referencias entre proyectos:** `Presentation.Api → Core.Application → Core.Domain` y `Presentation.Api → Infrastructure → { Core.Application, Core.Domain }`. `Core.Domain` no referencia ningún paquete NuGet (pureza de dominio / DIP), y `Core.Application` tampoco referencia **Microsoft.EntityFrameworkCore**: las consultas viven en interfaces de repositorio implementadas en `Infrastructure`.
 
 ### Componentes Clave
 
 1. **Core.Domain:** entidades puras sobre `BaseEntity` (`Id` GUID, `CreatedAtUtc`, `UpdatedAtUtc`, `IsDeleted`) y los 5 enums de catálogo (`RolUsuario`, `TipoServicio`, `EstadoPlanificacion`, `TipoAlerta`, `EstadoIncidencia`). Sin dependencias de frameworks externos.
-2. **Core.Application:** casos de uso (`AuthService`, `RutaService`, `IncidenciaService`, `AuditoriaService`, `CatalogoService`), DTOs inmutables tipo `record`, validadores `AbstractValidator<TDto>`, hashing de contraseñas y las fronteras `IApplicationDbContext` / `IRepository<T>`.
-3. **Infrastructure:** persistencia con **EF Core 10**, configuración relacional vía **Fluent API** (8 configuraciones), repositorio genérico `EfRepository<T>` con `.AsNoTracking()`, emisión de JWT con **HMAC-SHA256**, `AddPersistence()` / `AddInfrastructure()` y el _Data Seeding_ idempotente.
+2. **Core.Application:** casos de uso (`AuthService`, `RutaService`, `IncidenciaService`, `AuditoriaService`, `CatalogoService`), DTOs inmutables tipo `record`, validadores `AbstractValidator<TDto>`, hashing de contraseñas y las fronteras de persistencia `IRutaRepository`, `IIncidenciaRepository`, `IUsuarioRepository`, `ICatalogoRepository`, `IAuditoriaRepository` e `IUnitOfWork`. **Sin referencia a EF Core**: el paquete `Microsoft.EntityFrameworkCore` vive únicamente en `Infrastructure`.
+3. **Infrastructure:** persistencia con **EF Core 10**, configuración relacional vía **Fluent API** (8 configuraciones), implementación de los repositorios con `.AsNoTracking()` (`RutaRepository`, `IncidenciaRepository`, `UsuarioRepository`, `CatalogoRepository`, `AuditoriaRepository`) y `UnitOfWork`, emisión de JWT con **HMAC-SHA256**, `AddPersistence()` / `AddInfrastructure()` y el _Data Seeding_ idempotente.
 4. **Presentation.Api:** pipeline HTTP, `ExceptionMiddleware` (RFC 7807 con `application/problem+json`), autenticación JWT, autorización RBAC y los controladores REST.
 
 ---
@@ -414,7 +415,9 @@ SITP-San-Crist-bal/
 ├── Core.Application/                    # Casos de uso, DTOs y validaciones
 │   ├── Configuration/JwtSettings.cs     # Opciones JWT
 │   ├── Dtos/                            # DTOs inmutables (record)
-│   ├── Persistence/                     # IApplicationDbContext, IRepository<T>
+│   ├── Persistence/                     # IRutaRepository, IIncidenciaRepository,
+│   │   │                                 # IUsuarioRepository, ICatalogoRepository,
+│   │   │                                 # IAuditoriaRepository, IUnitOfWork
 │   ├── Security/                        # IPasswordHasher, PasswordHasher, IJwtTokenGenerator
 │   ├── Services/                        # Auth, Ruta, Incidencia, Auditoria, Catalogo
 │   ├── Validators/                      # AbstractValidator<TDto> (FluentValidation)
@@ -422,7 +425,12 @@ SITP-San-Crist-bal/
 ├── Infrastructure/                      # Capa de persistencia
 │   ├── Persistence/
 │   │   ├── ApplicationDbContext.cs      # DbContext + DbSet<T> + Data Seeding
-│   │   ├── EfRepository.cs             # Repositorio genérico con .AsNoTracking()
+│   │   ├── RutaRepository.cs            # IRutaRepository (AsNoTracking, anti-spam)
+│   │   ├── IncidenciaRepository.cs      # IIncidenciaRepository
+│   │   ├── UsuarioRepository.cs         # IUsuarioRepository (sin credenciales)
+│   │   ├── CatalogoRepository.cs        # ICatalogoRepository
+│   │   ├── AuditoriaRepository.cs       # IAuditoriaRepository (audit_logs)
+│   │   ├── UnitOfWork.cs                # IUnitOfWork (bitácora + SaveChanges)
 │   │   ├── DependencyInjection.cs      # AddPersistence() / AddInfrastructure()
 │   │   ├── Configurations/             # 8 configuraciones Fluent API
 │   │   └── Migrations/                 # Migraciones EF Core (InitialCreate)
