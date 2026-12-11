@@ -17,6 +17,11 @@ public sealed record RutaDto(
     Guid? RutaAlternativaId);
 
 /// <summary>Alta de línea. Validado por CrearRutaValidator (FluentValidation).</summary>
+/// <param name="CodigoRuta">Código único de la línea, solo mayúsculas/números/guiones (ej. T01-PARAMILLO).</param>
+/// <param name="NombreComercial">Nombre público de la línea (máx. 150 caracteres).</param>
+/// <param name="TipoServicio">Troncal, Alimentadora, Complementaria o Suburbana.</param>
+/// <param name="TarifaBase">Tarifa en bolívares; debe ser mayor que 0.</param>
+/// <param name="FrecuenciaMinutos">Minutos entre despachos (1 a 180).</param>
 public sealed record CrearRutaRequest(
     string CodigoRuta,
     string NombreComercial,

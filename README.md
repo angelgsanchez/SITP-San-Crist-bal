@@ -26,9 +26,7 @@
 
 El presente proyecto constituye el backend de una **API REST** orientada a la gestión integral de la red de **Sistema Integrado de Transporte Público (SITP)** del municipio San Cristóbal: definición de rutas de transporte, puntos de la red (paraderos y estaciones de transferencia), tramos secuenciales entre puntos, franjas horarias, planificación de viajes, usuarios con roles diferenciados y control de incidencias viales con rutas alternativas ante obstrucciones o accidentes.
 
-La arquitectura del sistema aplica estándares de desarrollo por capas mediante **Clean Architecture** en el backend, logrando un desacoplamiento estricto entre las reglas de negocio y la infraestructura tecnológica. La persistencia se implementa con **Entity Framework Core 10** en modalidad _Code-First_ sobre **PostgreSQL 15**, mapeando las entidades de dominio a través de **Fluent API**, con captura global de errores bajo **RFC 7807 (ProblemDetails)**, autenticación **stateless con JWT (HS256)**, control de acceso por roles (**RBAC**) y validación de entrada declarativa con **FluentValidation**.
-
-> **Estado actual:** las **Fases 1, 2 y 3** están completas y verificadas: la API compila sin errores ni advertencias, la migración `InitialCreate` está aplicada, el _Data Seeding_ pobló la topología real de San Cristóbal y las 24 pruebas de integración de la matriz RBAC pasan al 100%.
+La arquitectura del sistema aplica estándares de desarrollo por capas mediante **Clean Architecture** en el backend, logrando un desacoplamiento estricto entre las reglas de negocio y la infraestructura tecnológica. La persistencia se implementa con **Entity Framework Core 10** en modalidad _Code-First_ sobre **PostgreSQL 15**, mapeando las entidades de dominio a través de **Fluent API**, con captura global de errores bajo **RFC 7807 (ProblemDetails)**, autenticación **stateless con JWT (HS256)**, control de acceso por roles (**RBAC**), validación de entrada declarativa con **FluentValidation** y documentación interactiva con **Swagger**.
 
 ---
 
@@ -58,7 +56,7 @@ El ecosistema se distribuye en una arquitectura por capas (Clean Architecture) d
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-**Referencias entre proyectos:** `Presentation.Api → Core.Application → Core.Domain` y `Presentation.Api → Infrastructure → { Core.Application, Core.Domain }`. `Core.Domain` no referencia ningún paquete NuGet (puraza de dominio / DIP).
+**Referencias entre proyectos:** `Presentation.Api → Core.Application → Core.Domain` y `Presentation.Api → Infrastructure → { Core.Application, Core.Domain }`. `Core.Domain` no referencia ningún paquete NuGet (pureza de dominio / DIP).
 
 ### Componentes Clave
 
@@ -228,7 +226,7 @@ erDiagram
                                                    (restablece la ruta)
 ```
 
-### Matriz RBAC (Fase 3)
+### Matriz RBAC
 
 | Operación                       | Admin | Dispatcher | Driver | Passenger | HTTP si se deniega |
 | :------------------------------ | :---: | :--------: | :----: | :-------: | :----------------: |
@@ -255,10 +253,12 @@ erDiagram
 | PUT    | `/api/v1/rutas/{id}`                    | `Admin, Dispatcher`        | Modificación de línea                        |
 | DELETE | `/api/v1/rutas/{id}`                    | `Admin`                    | Borrado lógico                               |
 | GET    | `/api/v1/incidencias`                   | Todos los autenticados     | Listado de incidencias                       |
+| GET    | `/api/v1/incidencias/{id}`              | Todos los autenticados     | Detalle de una incidencia                    |
 | POST   | `/api/v1/incidencias`                   | `Driver, Dispatcher`       | Reporte de desvío por atasco                 |
 | PUT    | `/api/v1/incidencias/{id}/verificar`     | `Admin, Dispatcher`        | Verificación del reporte                     |
 | PUT    | `/api/v1/incidencias/{id}/resolver`      | `Admin, Dispatcher`        | Cierre y restablecimiento de la ruta         |
 | GET    | `/api/v1/auditoria`                     | `Admin`                    | Bitácora `audit_logs`                        |
+| GET    | `/api/v1/auditoria/entidad/{entityName}` | `Admin`                   | Bitácora filtrada por entidad                |
 | GET    | `/api/v1/catalogo/puntos`               | Todos los autenticados     | Paraderos y estaciones                       |
 | GET    | `/api/v1/catalogo/franjas`              | Todos los autenticados     | Franjas horarias                             |
 | GET    | `/api/v1/catalogo/usuarios`             | `Admin, Dispatcher`        | Usuarios (sin credenciales)                  |
@@ -273,7 +273,7 @@ erDiagram
 - **ORM & Base de Datos:** Entity Framework Core 10 (Code-First + Fluent API), Npgsql, PostgreSQL 15.
 - **Seguridad:** JWT stateless con HMAC-SHA256 (`Microsoft.AspNetCore.Authentication.JwtBearer`), `ClockSkew = TimeSpan.Zero`, PBKDF2-HMAC-SHA256 con salt para contraseñas, RBAC con `[Authorize(Roles = ...)]`.
 - **Validación:** FluentValidation (`AbstractValidator<TDto>`) fuera de los controladores.
-- **API & Errores:** OpenAPI (`AddOpenApi`), ProblemDetails RFC 7807 con trazabilidad mediante `traceId`.
+- **API & Documentación:** Swagger / OpenAPI con **Swashbuckle.AspNetCore** (UI interactiva con botón *Authorize* y _Try it out_), ProblemDetails RFC 7807 con trazabilidad mediante `traceId`.
 - **Arquitectura:** Clean Architecture por capas, inyección de dependencias (Scoped), borrado lógico (_soft delete_), auditoría transaccional en `jsonb`/`inet`.
 - **Control de versiones:** Git / GitHub.
 
@@ -284,7 +284,7 @@ erDiagram
 - [SDK de .NET 10](https://dotnet.microsoft.com/download) (obligatorio para compilar y ejecutar el backend)
 - [PostgreSQL 15+](https://www.postgresql.org/) (o un contenedor Docker con PostgreSQL)
 - [Herramienta dotnet-ef](https://learn.microsoft.com/ef/core/cli/dotnet) para migraciones: `dotnet tool install --global dotnet-ef`
-- Cliente HTTP opcional para probar la API: [Bruno](https://usebruno.com/), Postman o `curl`
+- Cliente HTTP opcional para probar la API: [Bruno](https://usebruno.com/) o `curl` (también puede probarse desde la propia Swagger UI)
 
 ---
 
@@ -330,7 +330,8 @@ Editar `Presentation.Api/appsettings.json`. **`ConnectionStrings` y `JwtSettings
 ```
 
 > ⚠️ Reemplazar `TU_PASSWORD` por la contraseña real del usuario `postgres`.  
-> ⚠️ `JwtSettings.Key` **debe tener 32 caracteres o más**; la API valida esto al arrancar y falla si es más corta. La clave secreta nunca debe enviarse al repositorio en producción: se sustituye por una variable de entorno.
+> ⚠️ `JwtSettings.Key` **debe tener 32 caracteres o más**; la API valida esto al arrancar y falla si es más corta. La clave secreta nunca debe enviarse al repositorio en producción: se sustituye por una variable de entorno.  
+> 📌 **Prioridad de configuración:** si existe un archivo `.env` en la raíz del repositorio, `Program.cs` lo carga antes de arrancar y **sus variables sobrescriben `appsettings.json`** (p. ej. `ConnectionStrings__DefaultConnection=...`). El `.env` está declarado en `.gitignore` y no viaja con el repositorio.
 
 ### 4. Generar y aplicar las migraciones (Code-First)
 
@@ -354,7 +355,8 @@ dotnet run --project Presentation.Api
 
 - **API REST (HTTPS):** [https://localhost:7230](https://localhost:7230)
 - **API REST (HTTP):** [http://localhost:5009](http://localhost:5009)
-- **Documentación OpenAPI (JSON):** `http://localhost:5009/openapi/v1.json` _(solo entorno Development)_
+- **Swagger UI (documentación interactiva):** [http://localhost:5009/swagger](http://localhost:5009/swagger) _(solo entorno Development)_
+- **Documento OpenAPI (JSON):** `http://localhost:5009/swagger/v1/swagger.json` _(solo entorno Development)_
 
 ---
 
@@ -429,39 +431,14 @@ SITP-San-Crist-bal/
 │   ├── Controllers/                     # Auth, Rutas, Incidencias, Auditoria, Catálogo
 │   ├── Middlewares/ExceptionMiddleware.cs  # Captura global RFC 7807
 │   ├── Properties/                      # Perfiles de lanzamiento (7230 / 5009)
-│   ├── Program.cs                       # Pipeline HTTP + JWT + RBAC
+│   ├── Program.cs                       # Pipeline HTTP + JWT + RBAC + Swagger
+│   ├── Presentation.Api.http            # Solicitudes HTTP de ejemplo
 │   └── appsettings.json                 # Logging, ConnectionStrings y JwtSettings
-├── docs/                                # Material de teoría y propuesta (PDF)
 ├── .gitattributes
 ├── .gitignore
-└── README.md
+├── README.md
+└── SITP San Cristóbal.slnx             # Archivo de solución
 ```
-
----
-
-## 🗓️ Estado Actual y Hoja de Ruta
-
-### ✅ Fases completadas
-
-| Fase | Descripción                                                                                                     | Estado |
-| :--: | :-------------------------------------------------------------------------------------------------------------- | :----: |
-|  1   | Solución, proyectos, Clean Architecture, enums de dominio y `BaseEntity` con sellos de tiempo                   |   ✅   |
-|  1   | `ExceptionMiddleware` con RFC 7807 (`application/problem+json`) y página de estados para 401/403/404             |   ✅   |
-|  2   | `ApplicationDbContext`, `DbSet<T>`, 8 configuraciones Fluent API (`numeric`, índices únicos, `Restrict`, filtros) |   ✅   |
-|  2   | Migración `InitialCreate` aplicada y **Data Seeding** con la topología `T01-PARAMILLO`, `A03-TARIBA`, `C02-CONCORDIA` |   ✅   |
-|  2   | Entidad `AuditLog` (`bigint` identity, `jsonb`, `inet`) y lecturas con `.AsNoTracking()`                         |   ✅   |
-|  3   | DTOs inmutables (`record`) y validadores FluentValidation en `Core.Application`                                 |   ✅   |
-|  3   | JWT stateless (HS256), hashing PBKDF2 con salt y endpoint `POST /api/v1/auth/login`                             |   ✅   |
-|  3   | RBAC con `[Authorize(Roles = ...)]`, flujo de desvío del Driver y 403 al Passenger                              |   ✅   |
-
-### ⬜ Pendiente (Fase 4)
-
-| Fase | Descripción                                                                                          | Estado |
-| :--: | :--------------------------------------------------------------------------------------------------- | :----: |
-|  4   | Cliente SPA (React + Tailwind), `AuthContext` / `ThemeContext`, tema UNET claro-oscuro                |   ⬜   |
-|  4   | Dashboard KPI en vivo y catálogo con modales                                                          |   ⬜   |
-|  4   | Pruebas unitarias xUnit + Moq sobre `Core.Application` (`dotnet test` en verde sin BD)                |   ⬜   |
-|  5   | Docker y CI/CD                                                                                        |   ⬜   |
 
 ---
 
